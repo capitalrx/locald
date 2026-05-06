@@ -3,7 +3,6 @@ import logging
 import shlex
 import signal
 import subprocess
-import time
 
 import psutil
 
@@ -117,21 +116,15 @@ class Service(object):
                 pass
 
         # Wait for processes to terminate gracefully
-        start_time = time.time()
-        still_alive = list(to_kill)
-        
-        while still_alive and (time.time() - start_time) < timeout:
-            still_alive = [p for p in still_alive if p.is_running()]
-            if still_alive:
-                time.sleep(0.1)
+        gone, alive = psutil.wait_procs(to_kill, timeout=timeout)
         
         # If any processes are still alive, send SIGKILL
-        if still_alive:
+        if alive:
             logger.info(
                 "[locald] sending SIGKILL to service {} (pid {}) - graceful shutdown timed out"
                 .format(self.name, self.process.pid)
             )
-            for p in still_alive:
+            for p in alive:
                 try:
                     p.send_signal(signal.SIGKILL)
                 except psutil.NoSuchProcess:
