@@ -100,7 +100,13 @@ class Service(object):
         if self.process is None:
             return
 
-        parent = psutil.Process(self.process.pid)
+        try:
+            parent = psutil.Process(self.process.pid)
+        except psutil.NoSuchProcess:
+            # Process already exited
+            self.was_killed = True
+            return
+
         to_kill = parent.children(recursive=True)
         to_kill.append(parent)
 
@@ -112,8 +118,12 @@ class Service(object):
         for p in to_kill:
             try:
                 p.send_signal(signal.SIGTERM)
-            except psutil.NoSuchProcess:
-                pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
+                if isinstance(e, psutil.AccessDenied):
+                    logger.warning(
+                        "[locald] access denied when sending SIGTERM to process {}"
+                        .format(p.pid)
+                    )
 
         # Wait for processes to terminate gracefully
         gone, alive = psutil.wait_procs(to_kill, timeout=timeout)
@@ -121,20 +131,22 @@ class Service(object):
         # If any processes are still alive, send SIGKILL
         if alive:
             logger.info(
-                "[locald] sending SIGKILL to service {} (pid {}) - graceful shutdown timed out"
-                .format(self.name, self.process.pid)
+                "[locald] sending SIGKILL to service {} (pid {}) - graceful shutdown timed out ({} terminated, {} still alive)"
+                .format(self.name, self.process.pid, len(gone), len(alive))
             )
             for p in alive:
                 try:
                     p.send_signal(signal.SIGKILL)
-                except psutil.NoSuchProcess:
-                    pass
-            
-            self.process.kill()
+                except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
+                    if isinstance(e, psutil.AccessDenied):
+                        logger.warning(
+                            "[locald] access denied when sending SIGKILL to process {}"
+                            .format(p.pid)
+                        )
         else:
             logger.info(
-                "[locald] service {} (pid {}) terminated gracefully"
-                .format(self.name, self.process.pid)
+                "[locald] service {} (pid {}) terminated gracefully ({} processes)"
+                .format(self.name, self.process.pid, len(gone))
             )
 
         self.was_killed = True
